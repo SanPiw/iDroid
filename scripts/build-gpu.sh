@@ -26,7 +26,9 @@
 #           (Mesa builds tools of its own with it), and CMake. TURNIP=FILE takes a
 #           libvulkan_freedreno.so built elsewhere, with TURNIP_NOTICES=FILE, its notices (the
 #           Mesa it was built from, and the copyright notices and terms of what is built into
-#           it), which LICENSES.txt carries in place of those this build collects.
+#           it), which LICENSES.txt carries in place of those this build collects. PANVK=FILE
+#           adds a libvulkan_panfrost.so (Mesa's PanVK for ARM's Mali) built elsewhere, with
+#           PANVK_NOTICES=FILE likewise (docs/gpu/mali-panvk.md).
 set -eu
 . "$(dirname "$0")/../gpu/env.sh"
 DIST=$GPU_OUT/dist
@@ -186,7 +188,21 @@ build_driver() {
     else
         build_turnip "$D"
     fi
+    # PanVK (Mesa's Vulkan driver for ARM's Mali), only where one is given: built elsewhere
+    # for Android (docs/gpu/mali-panvk.md), as a HAL module the shim has libadrenotools load
+    # by its name. The app tries it before Turnip where the package carries it (Gpu.java).
+    if [ -n "${PANVK:-}" ]; then
+        if [ ! -s "${PANVK_NOTICES:-}" ]; then
+            echo "PANVK=$PANVK needs PANVK_NOTICES=FILE: its Mesa, and the copyright notices and terms of what is built into it" >&2
+            exit 1
+        fi
+        cp "$PANVK" "$D/libvulkan_panfrost.so"
+    fi
     {
+        if [ -n "${PANVK:-}" ]; then
+            echo "== PanVK (libvulkan_panfrost.so), built elsewhere"
+            cat "$PANVK_NOTICES"; echo
+        fi
         if [ -n "${TURNIP:-}" ]; then
             echo "== Turnip (libvulkan_freedreno.so), built elsewhere"
             cat "$TURNIP_NOTICES"; echo

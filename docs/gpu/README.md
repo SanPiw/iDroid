@@ -16,6 +16,9 @@ drivers). For build instructions, architecture overview, and test commands, see
   Snapdragon 8 Gen 2 is below metal2vulkan's floor, how `gpu-host --driver` loads Turnip through
   libadrenotools, the optional calibrated timestamps, and the `TP_UBWC_FLAG_HINT` mismatch behind
   diamond-shaped black dots.
+- [A Mali below the floor through Mesa's PanVK](mali-panvk.md) — the Mali-G610 MC4's missing
+  features (`shaderInt64` among them), how the package loads a PanVK built elsewhere the way
+  Turnip is loaded, and what is not known (the kernel driver, the floor).
 - [Frame rate on PowerVR C-Series (Pixel 11 Pro, Tensor G6)](powervr.md) — measuring without
   root, `gpu-host`'s performance hint session (83–93 frames a second on a Home Screen drag
   without it, 100–109 with it), and the fewer bytes synced and copied in per frame (announced
