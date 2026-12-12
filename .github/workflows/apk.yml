@@ -27,8 +27,77 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # PanVK, Mesa's Vulkan driver for ARM's Mali on Android's kbase (the `panvk` job below), which
+  # the package carries for a Mali whose own driver is below metal2vulkan's floor, such as the
+  # Mali-G610 MC4's (docs/gpu/mali-panvk.md). Pinned to a tag: a new one is a change here.
+  PANVK_REPO: JimVulkan/mali-panvk
+  PANVK_REF: v1.6.0
+
 jobs:
+  # PanVK, built as its own README builds it (Linux: the host tools need LLVM) and kept per
+  # pin, so that only a new pin builds it again. It is packaged as the zip its build.sh writes
+  # (meta.json, libvulkan_panfrost.so, NOTICE.txt), which the build job unpacks.
+  panvk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/cache@v6
+        id: zip
+        with:
+          path: panvk-dist
+          key: panvk-${{ env.PANVK_REPO }}-${{ env.PANVK_REF }}-1
+
+      - uses: actions/checkout@v7
+        if: steps.zip.outputs.cache-hit != 'true'
+        with:
+          repository: ${{ env.PANVK_REPO }}
+          ref: ${{ env.PANVK_REF }}
+          path: mali-panvk
+
+      - name: Dependencies
+        if: steps.zip.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget ca-certificates \
+            software-properties-common meson ninja-build \
+            glslang-tools pkg-config python3-mako \
+            python3-packaging python3-pip
+
+          wget -q https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 20
+
+          sudo apt-get install -y llvm-20-dev libclang-20-dev \
+            clang-20 libclc-20-dev libllvmspirvlib-20-dev
+
+          python3 -m pip install --break-system-packages \
+            'meson>=1.4' mako packaging pyyaml
+
+      - name: Android NDK
+        if: steps.zip.outputs.cache-hit != 'true'
+        uses: android-actions/setup-android@v4
+
+      - name: PanVK
+        if: steps.zip.outputs.cache-hit != 'true'
+        working-directory: mali-panvk
+        run: |
+          sdkmanager "ndk;29.0.14206865"
+          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/29.0.14206865"
+          ./build.sh "$ANDROID_NDK_HOME"
+          mkdir -p "$GITHUB_WORKSPACE/panvk-dist"
+          cp dist/*.zip "$GITHUB_WORKSPACE/panvk-dist/"
+
+      - run: sha256sum panvk-dist/*.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: panvk
+          path: panvk-dist/*.zip
+          if-no-files-found: error
+
   build:
+    needs: panvk
     runs-on: xcode-27
     timeout-minutes: 120
     env:
@@ -72,13 +141,13 @@ jobs:
           restore-keys: gpu2-
 
       # Turnip and what loads it (scripts/build-gpu.sh driver), built from the pinned Mesa and
-      # libadrenotools: kept, and not built again where neither the pins, the shim nor what writes
-      # its notices changed.
+      # libadrenotools, with the PanVK the `panvk` job built: kept, and not built again where
+      # neither the pins, the shim nor what writes its notices changed.
       - uses: actions/cache@v6
         id: driver
         with:
           path: build/gpu/driver
-          key: driver-${{ hashFiles('gpu/sources.lock', 'scripts/build-gpu.sh', 'scripts/source-terms.py', 'gpu/host/vulkan_shim.*', 'gpu/env.sh', '.github/workflows/apk.yml') }}
+          key: driver-panvk-${{ env.PANVK_REF }}-${{ hashFiles('gpu/sources.lock', 'scripts/build-gpu.sh', 'scripts/source-terms.py', 'gpu/host/vulkan_shim.*', 'gpu/env.sh', '.github/workflows/apk.yml') }}
 
       # The Metal bundle is built from the same sources and this tree's gpu/bundle alone, with
       # the Xcode this file names: kept whole, and not built where nothing of that changed.
@@ -131,11 +200,22 @@ jobs:
         env:
           BUNDLE: ${{ steps.bundle.outputs.cache-hit != 'true' && 'bundle' || '' }}
         run: JOBS=$(sysctl -n hw.ncpu) scripts/build-gpu.sh lib $BUNDLE host
-      - name: Turnip and libadrenotools (gpu-host --driver)
+      - uses: actions/download-artifact@v8
+        if: steps.driver.outputs.cache-hit != 'true'
+        with:
+          name: panvk
+          path: build/panvk-zip
+      - name: Turnip, PanVK and libadrenotools (gpu-host --driver)
         if: steps.driver.outputs.cache-hit != 'true'
         run: |
           brew install meson bison flex glslang
           python3 -m pip install --user --break-system-packages mako packaging pyyaml
+          # PanVK as its build packaged it: the library, and the notices that go with it.
+          mkdir -p build/panvk
+          unzip -o -q build/panvk-zip/*.zip -d build/panvk
+          test -s build/panvk/libvulkan_panfrost.so
+          test -s build/panvk/NOTICE.txt
+          PANVK="$PWD/build/panvk/libvulkan_panfrost.so" PANVK_NOTICES="$PWD/build/panvk/NOTICE.txt" \
           PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH" scripts/build-gpu.sh driver
 
       - name: Signing key

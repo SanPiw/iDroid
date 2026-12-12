@@ -28,25 +28,35 @@ gpu-host --env IDROID_VULKAN_DRIVER_NAME=libvulkan_panfrost.so --driver DIR
 `libidroid_vulkan.so` (`gpu/host/vulkan_shim.c`) then has libadrenotools load that file in place of
 the vendor's driver. The driver that took the device is recorded in `files/gpu-driver`, as before.
 
-PanVK is not built here: build it elsewhere for Android and hand the file to the build,
+## Where PanVK comes from
+
+The package's PanVK is built by `.github/workflows/apk.yml` (the `panvk` job, on Linux, as the
+driver's own README builds it) from `PANVK_REPO` at the tag `PANVK_REF`, a port of Mesa's PanVK to
+Android's kbase (`/dev/mali0`, no root, no custom kernel). The job keeps its zip (`meta.json`,
+`libvulkan_panfrost.so`, `NOTICE.txt`) per pin; the build job unpacks it and hands it to the
+driver build:
 
 ```sh
-PANVK=/path/to/libvulkan_panfrost.so PANVK_NOTICES=/path/to/notices.txt scripts/build-gpu.sh driver
+PANVK=/path/to/libvulkan_panfrost.so PANVK_NOTICES=/path/to/NOTICE.txt scripts/build-gpu.sh driver
 ```
 
 `PANVK_NOTICES` holds the Mesa it was built from and the copyright notices and terms of what is
 built into it; `LICENSES.txt` (and the app's notices) carry them. `scripts/build-apk.sh` packs
-every `.so` in `build/gpu/driver`.
+every `.so` in `build/gpu/driver`. A new PanVK is a new `PANVK_REF`.
 
 ## What is not known
 
-- **The kernel driver.** Upstream PanVK talks to the kernel through DRM (panfrost, panthor). An
-  Android phone's Mali is driven by ARM's `kbase` (`/dev/mali0`). A PanVK that cannot open
-  `/dev/mali0` finds no physical device ("the loader lists no physical device" in
-  `gpu-probe.log`) and the app goes on to the next driver, then the CPU.
-- **The floor.** That the driver, once it opens the GPU, has `shaderInt64`, `logicOp`,
-  `dualSrcBlend` and the rest of metal2vulkan's floor is untested on this device. `gpu-probe.log`
-  lists what it lacks, if anything.
+- **The G610 is untested by the driver's author.** Its README lists the Mali-G610 among the
+  command-stream GPUs it supports (Valhall v10), tested on the G720, G925 and G1-Ultra and on a
+  G615, and says of the G610, G710 and G715 that they are untested.
+- **The floor, on this GPU.** The driver's sources set `shaderInt64`, `logicOp`, `dualSrcBlend`
+  and (for v9 and later) `nullDescriptor`, and the G610 has `VK_EXT_robustness2` there, which are
+  the five things the device's own driver lacks. That metal2vulkan's whole floor holds, and that
+  iOS then draws right, is not tested: `gpu-probe.log` lists what is lacking, if anything.
+- **The kernel driver, if it does not open.** A PanVK that cannot open `/dev/mali0` finds no
+  physical device ("the loader lists no physical device" in `gpu-probe.log`) and the app goes on
+  to the next driver, then the CPU. `PANVK_DEBUG=startup` (`--env PANVK_DEBUG=startup`, in
+  `gpu-host.args`) logs why the driver could not create the device.
 
 ## Testing
 
